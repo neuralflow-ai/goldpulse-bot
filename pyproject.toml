@@ -7,4 +7,5 @@ dependencies = [
     "anthropic>=0.87.0",
     "pytz>=2026.1.post1",
     "requests>=2.33.1",
+    "yfinance>=1.2.0",
 ]

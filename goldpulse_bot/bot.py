@@ -10,6 +10,7 @@ import time
 import requests
 from datetime import datetime
 import pytz
+import yfinance as yf
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 ALPHA_VANTAGE_KEY  = os.environ.get("ALPHA_VANTAGE_KEY", "")
@@ -63,45 +64,59 @@ def send_telegram(message: str, chat_id: str) -> bool:
 
 
 # ============================================================
-# ALPHA VANTAGE — Gold price data
+# YAHOO FINANCE — Real Gold price data (free, no API key)
+# Uses GC=F (Gold Futures) = real XAUUSD prices
 # ============================================================
+
+_cache: dict = {}  # In-memory cache to avoid redundant fetches
+
+
 def get_gold_data(interval: str = "60min") -> list:
-    if interval == "daily":
-        url = (
-            "https://www.alphavantage.co/query"
-            f"?function=FX_DAILY&from_symbol=XAU&to_symbol=USD"
-            f"&outputsize=compact&apikey={ALPHA_VANTAGE_KEY}"
-        )
-        key = "Time Series FX (Daily)"
-    else:
-        url = (
-            "https://www.alphavantage.co/query"
-            f"?function=FX_INTRADAY&from_symbol=XAU&to_symbol=USD"
-            f"&interval={interval}&outputsize=compact&apikey={ALPHA_VANTAGE_KEY}"
-        )
-        key = f"Time Series FX ({interval})"
+    """
+    Fetch real XAUUSD candles using Yahoo Finance Gold Futures (GC=F).
+    - interval="daily"  → 3 months of daily candles
+    - interval="60min"  → 5 days of 1-hour candles
+    Results cached: daily=6h, hourly=1h
+    """
+    now      = time.time()
+    cache_ttl = 6 * 3600 if interval == "daily" else 3600
+
+    if interval in _cache:
+        cached_data, cached_at = _cache[interval]
+        if now - cached_at < cache_ttl:
+            age = int((now - cached_at) / 60)
+            print(f"📦 Using cached {interval} data ({age}m old)")
+            return cached_data
 
     try:
-        r = requests.get(url, timeout=15)
-        data = r.json()
-        if key not in data:
-            print(f"Alpha Vantage response: {data}")
+        ticker = yf.Ticker("GC=F")
+
+        if interval == "daily":
+            hist = ticker.history(period="3mo", interval="1d")
+        else:
+            hist = ticker.history(period="5d", interval="1h")
+
+        if hist.empty:
+            print("❌ Yahoo Finance returned empty data")
             return []
 
         candles = []
-        for ts, vals in list(data[key].items())[:50]:
+        for ts, row in hist.iterrows():
             candles.append({
-                "time":  ts,
-                "open":  float(vals["1. open"]),
-                "high":  float(vals["2. high"]),
-                "low":   float(vals["3. low"]),
-                "close": float(vals["4. close"])
+                "time":  str(ts),
+                "open":  round(float(row["Open"]),  2),
+                "high":  round(float(row["High"]),  2),
+                "low":   round(float(row["Low"]),   2),
+                "close": round(float(row["Close"]), 2),
             })
+
         candles.sort(key=lambda x: x["time"])
+        _cache[interval] = (candles, now)
+        print(f"✅ Fetched {len(candles)} {interval} candles | Latest: ${candles[-1]['close']:,.2f}")
         return candles
 
     except Exception as e:
-        print(f"Alpha Vantage error: {e}")
+        print(f"❌ Yahoo Finance error: {e}")
         return []
 
 
@@ -416,10 +431,6 @@ def main():
 
     if not TELEGRAM_BOT_TOKEN:
         print("❌ TELEGRAM_BOT_TOKEN is not set!")
-        return
-
-    if not ALPHA_VANTAGE_KEY:
-        print("❌ ALPHA_VANTAGE_KEY is not set!")
         return
 
     if not ANTHROPIC_API_KEY:
