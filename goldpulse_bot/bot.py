@@ -64,21 +64,42 @@ def send_telegram(message: str, chat_id: str) -> bool:
 
 
 # ============================================================
-# YAHOO FINANCE — Real Gold price data (free, no API key)
-# Uses GC=F (Gold Futures) = real XAUUSD prices
+# GOLD PRICE DATA
+# - Spot price: gold-api.com (free, no key needed) — accurate
+# - OHLC structure: Yahoo Finance GC=F (Gold Futures)
+#   Futures trade ~$20-50 above spot. We apply a live ratio
+#   correction so all prices match TradingView spot prices.
 # ============================================================
 
 _cache: dict = {}  # In-memory cache to avoid redundant fetches
 
 
+def get_spot_price() -> float | None:
+    """Fetch live spot gold price from gold-api.com (free, no key)."""
+    try:
+        r = requests.get(
+            "https://api.gold-api.com/price/XAU",
+            timeout=8,
+            headers={"User-Agent": "Mozilla/5.0"}
+        )
+        data = r.json()
+        price = float(data["price"])
+        print(f"✅ Spot gold price (gold-api.com): ${price:,.2f}")
+        return price
+    except Exception as e:
+        print(f"⚠️ Could not fetch spot price: {e}")
+        return None
+
+
 def get_gold_data(interval: str = "60min") -> list:
     """
-    Fetch real XAUUSD candles using Yahoo Finance Gold Futures (GC=F).
+    Fetch XAUUSD-equivalent candles using Yahoo Finance GC=F (Gold Futures),
+    corrected to spot prices using live data from gold-api.com.
     - interval="daily"  → 3 months of daily candles
     - interval="60min"  → 5 days of 1-hour candles
     Results cached: daily=6h, hourly=1h
     """
-    now      = time.time()
+    now       = time.time()
     cache_ttl = 6 * 3600 if interval == "daily" else 3600
 
     if interval in _cache:
@@ -97,26 +118,50 @@ def get_gold_data(interval: str = "60min") -> list:
             hist = ticker.history(period="5d", interval="1h")
 
         if hist.empty:
-            print("❌ Yahoo Finance returned empty data")
+            print("❌ Yahoo Finance returned empty data for GC=F")
             return []
 
-        candles = []
+        # Build raw candles from futures
+        raw_candles = []
         for ts, row in hist.iterrows():
-            candles.append({
+            raw_candles.append({
                 "time":  str(ts),
-                "open":  round(float(row["Open"]),  2),
-                "high":  round(float(row["High"]),  2),
-                "low":   round(float(row["Low"]),   2),
-                "close": round(float(row["Close"]), 2),
+                "open":  float(row["Open"]),
+                "high":  float(row["High"]),
+                "low":   float(row["Low"]),
+                "close": float(row["Close"]),
+            })
+        raw_candles.sort(key=lambda x: x["time"])
+
+        if not raw_candles:
+            return []
+
+        # Apply spot correction ratio so prices match TradingView XAUUSD
+        spot = get_spot_price()
+        futures_latest = raw_candles[-1]["close"]
+
+        if spot and futures_latest > 0:
+            ratio = spot / futures_latest
+            print(f"📐 Spot/Futures ratio: {ratio:.5f} (basis = ${futures_latest - spot:+.2f})")
+        else:
+            ratio = 1.0  # No correction if spot fetch failed
+
+        candles = []
+        for c in raw_candles:
+            candles.append({
+                "time":  c["time"],
+                "open":  round(c["open"]  * ratio, 2),
+                "high":  round(c["high"]  * ratio, 2),
+                "low":   round(c["low"]   * ratio, 2),
+                "close": round(c["close"] * ratio, 2),
             })
 
-        candles.sort(key=lambda x: x["time"])
         _cache[interval] = (candles, now)
-        print(f"✅ Fetched {len(candles)} {interval} candles | Latest: ${candles[-1]['close']:,.2f}")
+        print(f"✅ {len(candles)} {interval} candles | Latest spot-corrected: ${candles[-1]['close']:,.2f}")
         return candles
 
     except Exception as e:
-        print(f"❌ Yahoo Finance error: {e}")
+        print(f"❌ Data fetch error: {e}")
         return []
 
 
