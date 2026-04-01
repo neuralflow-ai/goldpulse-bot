@@ -13,6 +13,7 @@ import pytz
 import yfinance as yf
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
+from typing import Optional
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 ALPHA_VANTAGE_KEY  = os.environ.get("ALPHA_VANTAGE_KEY", "")
@@ -24,7 +25,7 @@ UTC = pytz.utc
 # ============================================================
 # AUTO DETECT CHAT ID
 # ============================================================
-def auto_get_chat_id() -> str | None:
+def auto_get_chat_id() -> Optional[str]:
     """Automatically fetch chat ID from the latest message sent to the bot."""
     url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/getUpdates"
     try:
@@ -76,7 +77,7 @@ def send_telegram(message: str, chat_id: str) -> bool:
 _cache: dict = {}  # In-memory cache to avoid redundant fetches
 
 
-def get_spot_price() -> float | None:
+def get_spot_price() -> Optional[float]:
     """Fetch live spot gold price from gold-api.com (free, no key)."""
     try:
         r = requests.get(
