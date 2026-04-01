@@ -11,6 +11,8 @@ import requests
 from datetime import datetime
 import pytz
 import yfinance as yf
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 ALPHA_VANTAGE_KEY  = os.environ.get("ALPHA_VANTAGE_KEY", "")
@@ -467,12 +469,37 @@ def check_and_alert_sweep(chat_id: str):
 
 
 # ============================================================
+# HEALTH CHECK SERVER — Required by Render.com to keep the service alive
+# ============================================================
+class _HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"GoldPulse AI Bot is alive!")
+
+    def log_message(self, format, *args):
+        pass
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", 8080))
+    server = HTTPServer(("0.0.0.0", port), _HealthHandler)
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    print(f"🌐 Health check server started on port {port}")
+
+
+# ============================================================
 # MAIN LOOP
 # ============================================================
 def main():
     print("=" * 50)
     print("🚀 GoldPulse SMC Bot Starting...")
     print("=" * 50)
+
+    if os.environ.get("RENDER"):
+        start_health_server()
 
     if not TELEGRAM_BOT_TOKEN:
         print("❌ TELEGRAM_BOT_TOKEN is not set!")
